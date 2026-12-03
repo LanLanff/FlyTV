@@ -910,7 +910,7 @@ border: 1px solid var(--stroke); flex: none; position: relative; box-shadow: var
             <div class="srow"><span class="k">版本</span><span class="v" style="color:var(--accent2);font-weight:600" id="aboutVer">v1.0.38 · 构建 2026-09-22</span></div>
             <div class="srow"><span class="k">软件更新</span><span class="v" style="display:flex;gap:8px;align-items:center;justify-content:flex-end">
               <span class="dim small" id="updHint"></span>
-              <button class="btn ghost sm" onclick="checkUpdate()">🔄 检查更新</button>
+              <button class="btn ghost sm" id="updBtn" onclick="checkUpdate()">🔄 检查更新</button>
             </span></div>
             <div class="srow"><span class="k">形态</span><span class="v">本地后台引擎 + Web 前台</span></div>
             <div class="srow"><span class="k">引擎端口</span><span class="v">9978 (API/Web) / 9790 (中继)</span></div>
@@ -1080,13 +1080,23 @@ let updPoll = null;
 async function loadAboutInfo() {
   try { const j = await api('update/status'); if (j && j.version) $('aboutVer').textContent = 'v' + j.version + ' · 构建 ' + j.build; } catch (e) {}
 }
+let updChecking = false;
 async function checkUpdate() {
-  $('updHint').textContent = '检查中…';
+  if (updChecking) return;
+  updChecking = true;
+  const hint = $('updHint'), btn = $('updBtn');
+  if (btn) btn.disabled = true;
+  hint.textContent = '正在检查更新（约 3~8 秒）…';
+  toast('正在检查更新…');
   try {
     const j = await api('update/check');
-    $('updHint').textContent = '';
-    if (!j.hasNew) { toast('已是最新版本 v' + j.version); return; }
-    $('updHint').textContent = '发现新版本 v' + j.remoteVersion;
+    if (!j.hasNew) {
+      hint.textContent = '已是最新版本 v' + j.version;
+      toast('已是最新版本 v' + j.version);
+      setTimeout(() => { if (hint.textContent.indexOf('已是最新') === 0) hint.textContent = ''; }, 6000);
+      return;
+    }
+    hint.textContent = '发现新版本 v' + j.remoteVersion;
     const mb = j.size ? (Math.round(j.size / 1048576 * 10) / 10 + ' MB') : '';
     const msg = '发现新版本 v' + j.remoteVersion + (mb ? '（' + mb + '）' : '') + '\n\n' +
       (j.notes ? j.notes + '\n\n' : '') + '现在下载并自动更新？完成后应用会自动重启。';
@@ -1095,7 +1105,13 @@ async function checkUpdate() {
     const r = await api('update/apply');
     if (r.error) { hideUpd(); toast(r.error); return; }
     pollUpd();
-  } catch (e) { $('updHint').textContent = ''; toast('检查更新失败：' + e.message); }
+  } catch (e) {
+    hint.textContent = '检查失败：' + e.message;
+    toast('检查更新失败：' + e.message);
+  } finally {
+    updChecking = false;
+    if (btn) btn.disabled = false;
+  }
 }
 function showUpd(msg, pct) { $('updOvl').style.display = 'flex'; $('updMsg').textContent = msg; setUpd(pct); }
 function hideUpd() { $('updOvl').style.display = 'none'; }
@@ -4094,16 +4110,16 @@ async function panKeyPush() {
   } catch (e) { toast('推送失败: ' + (e && e.message ? e.message : e)); }
 }
 async function panKeyPull() {
-  if (!confirm('从云端拉取网盘Key到本机？\n\n拉取后会自动重载网盘，立即生效。')) return;
+  if (!confirm('从云端拉取网盘Key到本机？\n\n拉取后写入配置，下次解析/启动生效（不会打断当前播放）。')) return;
   toast('正在拉取网盘Key…');
   try {
     const r = await apiPost('pan/key/pull', {});
-    if (r && r.ok) toast('已应用 ' + (r.applied || 0) + ' 项网盘Key，已自动重载' + (r.reloaded ? '完成 ✓' : '（稍等几秒）'));
+    if (r && r.ok) toast('已应用 ' + (r.applied || 0) + ' 项网盘Key（下次解析生效，不会打断播放）');
     else toast((r && r.error) || '拉取失败');
   } catch (e) { toast('拉取失败: ' + (e && e.message ? e.message : e)); }
 }
 // ---- 页面版本自检：引擎比页面新时才提示刷新（可点✕关闭/30秒自动收起，点击刷新不打断播放） ----
-const PAGE_VER = '1.0.60';
+const PAGE_VER = '1.0.61';
 let verTipShown = false;
 function verNewer(a, b) { // 语义化比较：a 是否比 b 新
   const pa = String(a).split('.').map(n => parseInt(n, 10) || 0);
