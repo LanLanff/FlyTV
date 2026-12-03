@@ -19,7 +19,7 @@ import java.util.zip.ZipEntry;
 
 /** 软件自更新：检查清单 update.json → 下载 zip → md5 校验 → 解压 → 生成替换脚本 → 退出重启。 */
 public final class Update {
-    public static final String VERSION = "1.0.60";
+    public static final String VERSION = "1.0.61";
     public static final String BUILD = "2026-10-09";
     // 公开版默认从 GitHub 仓库清单更新；自建服务器可用设置项 update_url 覆盖
     private static final String RAW_MANIFEST = "https://raw.githubusercontent.com/LanLanff/FlyTV/main/update.json";
@@ -40,20 +40,63 @@ public final class Update {
         return u == null || u.isEmpty() ? "" : u;
     }
 
-    /** 拉取更新清单：自建地址优先；否则 raw.github 不通时自动换镜像。 */
+    /** 拉取更新清单：自建地址优先；否则 raw.github / 镜像并行探测，谁先通用谁（记住可用镜像，下次更快）。 */
     private static String fetchManifest() throws Exception {
         String custom = manifestUrl();
         if (!custom.isEmpty()) return HttpUtil.get(custom, null, 8000);
-        Exception last = null;
-        for (String u : MANIFESTS) {
-            try {
-                String t = HttpUtil.get(u, null, 6000);
-                if (t != null && t.trim().startsWith("{")) return t;
-            } catch (Exception e) {
-                last = e;
-            }
+
+        java.util.List<String> order = new java.util.ArrayList<String>();
+        String last = Setting.getString("update_mirror", "");
+        if (last != null && !last.isEmpty()) order.add(last);
+        for (String u : MANIFESTS) if (!order.contains(u)) order.add(u);
+
+        final java.util.concurrent.ExecutorService ex = java.util.concurrent.Executors.newFixedThreadPool(order.size(), r -> {
+            Thread t = new Thread(r, "update-check");
+            t.setDaemon(true);
+            return t;
+        });
+        java.util.concurrent.CompletionService<String> cs = new java.util.concurrent.ExecutorCompletionService<String>(ex);
+        final long ft0 = System.currentTimeMillis();
+        for (final String u : order) {
+            cs.submit(() -> {
+                long t0 = System.currentTimeMillis();
+                try {
+                    String t = HttpUtil.get(u, null, 4000);
+                    if (t == null || !t.trim().startsWith("{")) throw new Exception("清单为空");
+                    Logger.d("Update", "清单镜像成功: " + u + " " + (System.currentTimeMillis() - t0) + "ms");
+                    return u + "\u0000" + t;
+                } catch (Exception e) {
+                    Logger.d("Update", "清单镜像失败: " + u + " " + (System.currentTimeMillis() - t0) + "ms " + e.getMessage());
+                    throw e;
+                }
+            });
         }
-        throw last != null ? last : new Exception("无法连接更新服务器");
+        Exception lastErr = null;
+        try {
+            long deadline = System.currentTimeMillis() + 5000; // 最多等 5 秒，不再逐个 6 秒串行
+            for (int i = 0; i < order.size(); i++) {
+                long wait = Math.max(200, deadline - System.currentTimeMillis());
+                java.util.concurrent.Future<String> f = cs.poll(wait, java.util.concurrent.TimeUnit.MILLISECONDS);
+                if (f == null) {
+                    Logger.d("Update", "清单探测超时（5s），已等待 " + (System.currentTimeMillis() - ft0) + "ms");
+                    break;
+                }
+                try {
+                    String res = f.get();
+                    int idx = res.indexOf('\u0000');
+                    String used = res.substring(0, idx);
+                    String body = res.substring(idx + 1);
+                    Setting.put("update_mirror", used);
+                    Logger.d("Update", "清单获取完成: " + used + " 总用时 " + (System.currentTimeMillis() - ft0) + "ms");
+                    return body;
+                } catch (Exception e) {
+                    lastErr = e;
+                }
+            }
+        } finally {
+            ex.shutdownNow();
+        }
+        throw lastErr != null ? lastErr : new Exception("无法连接更新服务器");
     }
 
     /** GitHub 直链下载经常被墙：返回直链 + 镜像。 */
