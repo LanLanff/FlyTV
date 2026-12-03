@@ -12,7 +12,6 @@ public final class JarHost {
     private static final Object LOCK = new Object();
     private static Process proc;
     private static int port = 9790;
-    private static final AtomicBoolean logPumpStarted = new AtomicBoolean(false);
 
     public static String baseUrl() { return "http://127.0.0.1:" + port; }
     public static boolean running() { return proc != null && proc.isAlive(); }
@@ -85,15 +84,21 @@ public final class JarHost {
 
     public static void stop() {
         synchronized (LOCK) {
-            try { if (proc != null) proc.destroy(); } catch (Exception ignored) { }
+            try {
+                if (proc != null) {
+                    proc.destroy();
+                    if (!proc.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) proc.destroyForcibly();
+                }
+            } catch (Exception ignored) { }
             proc = null;
+            try { Spiders.reset(); } catch (Throwable ignored) { } // 宿主进程没了，加载记录也必须作废
         }
     }
 
-    /** 简单健康检查：/config 能通即视为存活 */
+    /** 简单健康检查：/config 能通即视为存活（超时放宽到 5 秒，解析繁忙时不至于被误判）。 */
     public static boolean healthy() {
         try {
-            String r = HttpUtil.get(baseUrl() + "/config", null, 1500);
+            String r = HttpUtil.get(baseUrl() + "/config", null, 5000);
             return r != null;
         } catch (Exception e) {
             return false;
@@ -102,20 +107,32 @@ public final class JarHost {
 
     private static final AtomicBoolean watchdogStarted = new AtomicBoolean(false);
 
-    /** 看门狗：宿主崩溃/失联时自动拉起（每 15 秒检查一次；崩溃恢复的关键） */
+    /** 看门狗：宿主崩溃/失联时自动拉起（每 15 秒检查一次；连续 3 次无响应才重启，避免解析中被打断）。 */
     public static void startWatchdog() {
         if (!watchdogStarted.compareAndSet(false, true)) return;
         Thread t = new Thread(() -> {
+            int fails = 0;
             while (true) {
                 try {
                     Thread.sleep(15000);
-                    if (!healthy()) {
-                        Logger.e("JarHost", "看门狗：宿主失联，自动重启…");
-                        stop();
-                        Thread.sleep(500);
-                        boolean ok = start();
-                        Logger.e("JarHost", "看门狗：重启" + (ok ? "成功" : "失败"));
+                    boolean alive = proc != null && proc.isAlive();
+                    if (healthy()) {
+                        fails = 0;
+                        continue;
                     }
+                    if (alive) {
+                        fails++;
+                        if (fails < 3) {
+                            Logger.e("JarHost", "看门狗：健康检查失败 " + fails + "/3（进程还在，先观察）");
+                            continue;
+                        }
+                    }
+                    fails = 0;
+                    Logger.e("JarHost", "看门狗：宿主" + (alive ? "连续无响应" : "进程已退出") + "，自动重启…");
+                    stop();
+                    Thread.sleep(500);
+                    boolean ok = start();
+                    Logger.e("JarHost", "看门狗：重启" + (ok ? "成功" : "失败"));
                 } catch (Throwable ignored) {
                 }
             }
@@ -124,15 +141,23 @@ public final class JarHost {
         t.start();
     }
 
+    /**
+     * 读走子进程 stdout。注意：每个进程都要单独起一个读取线程。
+     * 旧实现用全局 logPumpStarted 只允许启动一次，jar-host 重启后新进程的管道无人读取，
+     * 写满后所有打印线程卡在 System.out 的锁上，宿主表现为假死（请求全部超时）。
+     */
     private static void pumpLogs(Process p) {
-        if (!logPumpStarted.compareAndSet(false, true)) return;
         Thread t = new Thread(() -> {
             try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
                 String line;
-                while ((line = r.readLine()) != null) Logger.d("jar-host", line);
-            } catch (Exception ignored) { }
-            Logger.d("JarHost", "宿主日志流结束");
-        }, "jar-host-log");
+                while ((line = r.readLine()) != null) {
+                    try { Logger.d("jar-host", line); } catch (Throwable ignored) { }
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                try { Logger.d("JarHost", "宿主日志流结束 pid=" + p.pid()); } catch (Throwable ignored) { }
+            }
+        }, "jar-host-log-" + p.pid());
         t.setDaemon(true);
         t.start();
     }
