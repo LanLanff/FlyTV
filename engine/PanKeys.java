@@ -113,26 +113,112 @@ public final class PanKeys {
                 if (p != null) p.mkdirs();
             }
             boolean changed = false;
+            String qcIn = kv.has("quark_cookie") && !kv.get("quark_cookie").isJsonNull() ? kv.get("quark_cookie").getAsString() : "";
+            String qcMerged = mergePuus(qcIn);
             for (String k : SYNC_KEYS) {
                 if (k.endsWith("Quality") || k.endsWith("Thread") || k.equals("panOrder") || k.equals("panView") || k.equals("proxyMode") || k.equals("pansouUrl")) continue;
                 if (kv.has(k) && !kv.get(k).isJsonNull() && !kv.get(k).getAsString().trim().isEmpty()) {
-                    o.addProperty(k, kv.get(k).getAsString());
+                    o.addProperty(k, "quark_cookie".equals(k) ? qcMerged : kv.get(k).getAsString());
                     changed = true;
                 }
             }
             if (changed) Files.write(cfg.toPath(), o.toString().getBytes(StandardCharsets.UTF_8));
-            String qc = kv.has("quark_cookie") && !kv.get("quark_cookie").isJsonNull() ? kv.get("quark_cookie").getAsString() : "";
-            if (!qc.isEmpty()) {
+            if (!qcMerged.isEmpty()) {
                 File pz = cfg.getParentFile();
+                String text = fullCookieJson(qcMerged);
                 if (pz != null) {
-                    String text = quarkCookieJson(qc);
+                    // 注意：不能再走 quarkCookieJson（它只保留 __pus），否则会把本机的 __puus 洗掉，
+                    // 夸克网盘接口（转存/文件列表）就会 401 → “无法创建目标目录”。
                     Files.write(new File(pz, "quark_cookie.txt").toPath(), text.getBytes(StandardCharsets.UTF_8));
                     Files.write(new File(pz, "quark_cookie").toPath(), text.getBytes(StandardCharsets.UTF_8));
                 }
+                // 蜘蛛读 files/lzxw/quark_cookie.txt（需要 cookie + nickname + member_type 三项）
+                try {
+                    File lz = new File(AppPaths.JarCache, "files" + File.separator + "lzxw");
+                    if (!lz.exists()) lz.mkdirs();
+                    Files.write(new File(lz, "quark_cookie.txt").toPath(), text.getBytes(StandardCharsets.UTF_8));
+                    Files.write(new File(lz, "quark_cookie").toPath(), text.getBytes(StandardCharsets.UTF_8));
+                } catch (Exception ignored) { }
+                // 蜘蛛读 jar 根目录 / files 下的 /quark_cookie.txt，且要求纯 cookie 文本
+                try {
+                    File root = new File(AppPaths.JarCache);
+                    byte[] plain = qcMerged.getBytes(StandardCharsets.UTF_8);
+                    Files.write(new File(root, "quark_cookie.txt").toPath(), plain);
+                    Files.write(new File(root, "quark_cookie").toPath(), plain);
+                    File files = new File(root, "files");
+                    if (!files.exists()) files.mkdirs();
+                    Files.write(new File(files, "quark_cookie.txt").toPath(), plain);
+                    Files.write(new File(files, "quark_cookie").toPath(), plain);
+                } catch (Exception ignored) { }
             }
         } catch (Exception ignored) {
         }
         return n;
+    }
+
+    /** 应用云端夸克 cookie 时保留本机已有的 __puus（它是设备会话，推送时会被人为剥掉）。 */
+    static String mergePuus(String incoming) {
+        try {
+            if (incoming == null || incoming.trim().isEmpty()) return incoming;
+            String raw = incoming.trim();
+            if (raw.startsWith("{")) {
+                JsonObject o = JsonParser.parseString(raw).getAsJsonObject();
+                raw = o.has("cookie") && !o.get("cookie").isJsonNull() ? o.get("cookie").getAsString() : "";
+            }
+            if (raw.contains("__puus=")) return raw;
+            String existing = existingFullCookie();
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("__puus=[^;\\s]+").matcher(existing);
+            if (m.find()) return raw + (raw.endsWith(";") ? "" : ";") + m.group(0);
+            return raw;
+        } catch (Throwable e) {
+            return incoming;
+        }
+    }
+
+    /** 找本机现有的完整夸克 cookie（优先 jar 根目录纯文本，其次 config.json，然后 Pizazz/lzxw 单文件）。 */
+    static String existingFullCookie() {
+        try {
+            for (String p : new String[]{
+                    new File(AppPaths.JarCache, "quark_cookie.txt").getPath(),
+                    new File(AppPaths.JarCache, "files" + File.separator + "quark_cookie.txt").getPath()}) {
+                File rf = new File(p);
+                if (!rf.isFile()) continue;
+                String v = new String(Files.readAllBytes(rf.toPath()), StandardCharsets.UTF_8).trim();
+                if (!v.startsWith("{") && v.contains("__puus=")) return v;
+            }
+        } catch (Throwable ignored) { }
+        try {
+            for (File f : candidates()) {
+                if (!f.isFile()) continue;
+                JsonObject o = JsonParser.parseString(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8)).getAsJsonObject();
+                String v = o.has("quark_cookie") && !o.get("quark_cookie").isJsonNull() ? o.get("quark_cookie").getAsString() : "";
+                if (v.contains("__puus=")) return v;
+            }
+        } catch (Throwable ignored) { }
+        try {
+            File pz = new File(AppPaths.JarCache, "files" + File.separator + "Pizazz");
+            for (String n : new String[]{"quark_cookie.txt", "quark_cookie"}) {
+                File f = new File(pz, n);
+                if (!f.isFile()) continue;
+                JsonObject o = JsonParser.parseString(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8)).getAsJsonObject();
+                String v = o.has("cookie") && !o.get("cookie").isJsonNull() ? o.get("cookie").getAsString() : "";
+                if (v.contains("__puus=")) return v;
+            }
+        } catch (Throwable ignored) { }
+        return "";
+    }
+
+    /** 完整 cookie 写成蜘蛛要的 JSON（保留 __puus，不能只留 __pus）。 */
+    static String fullCookieJson(String rawCookie) {
+        try {
+            JsonObject o = new JsonObject();
+            o.addProperty("cookie", rawCookie);
+            o.addProperty("nickname", "已登录");
+            o.addProperty("member_type", "SUPER_VIP");
+            return o.toString();
+        } catch (Throwable e) {
+            return rawCookie;
+        }
     }
 
     /**
@@ -221,19 +307,13 @@ public final class PanKeys {
         JsonObject bundle = JsonParser.parseString(new String(Sync.gunzip(Sync.decrypt(blob, pass)), StandardCharsets.UTF_8)).getAsJsonObject();
         JsonObject kv = bundle.has("keys") ? bundle.getAsJsonObject("keys") : new JsonObject();
         int n = apply(kv);
-        // 关键：拉取后自动重载爬虫宿主，让网盘登录立即生效（无需重启 FlyTV）
-        boolean reloaded = false;
-        try {
-            Logger.d("PanKeys", "拉取完成（应用 " + n + " 项），重载爬虫宿主…");
-            JarHost.stop();
-            Thread.sleep(400);
-            reloaded = JarHost.start();
-        } catch (Throwable ignored) {
-        }
+        // 不再重启 jar-host：重启会掐断正在播放的 jarstream（表现为 Failed to connect 9790）。
+        // Key 已写入配置文件，下次解析/下次启动 App 生效。
+        Logger.d("PanKeys", "拉取完成（应用 " + n + " 项），已写入配置（不重启宿主）");
         o.addProperty("ok", true);
         o.addProperty("applied", n);
         o.addProperty("keys", kv.size());
-        o.addProperty("reloaded", reloaded);
+        o.addProperty("reloaded", false);
         return o;
     }
 
