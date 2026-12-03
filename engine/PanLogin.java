@@ -650,12 +650,29 @@ public final class PanLogin {
         if (!dir.exists()) dir.mkdirs();
         JsonObject j = new JsonObject();
         j.addProperty("cookie", cookie);
-        j.addProperty("nickname", nickname == null ? "" : nickname);
-        j.addProperty("member_type", member == null ? "" : member);
+        j.addProperty("nickname", nickname == null || nickname.isEmpty() ? "已登录" : nickname);
+        j.addProperty("member_type", member == null || member.isEmpty() ? "SUPER_VIP" : member);
         j.addProperty("time", System.currentTimeMillis());
         String text = j.toString();
         writeUtf8(new File(dir, "quark_cookie.txt"), text);
         writeUtf8(new File(dir, "quark_cookie"), text);
+        // 蜘蛛实际读 files/lzxw/quark_cookie.txt（HostContext.getFilesDir()/lzxw），必须一起写
+        try {
+            File lz = new File(AppPaths.JarCache, "files" + File.separator + "lzxw");
+            if (!lz.exists()) lz.mkdirs();
+            writeUtf8(new File(lz, "quark_cookie.txt"), text);
+            writeUtf8(new File(lz, "quark_cookie"), text);
+        } catch (Exception ignored) { }
+        // 蜘蛛的 Config 实际读 jar 根目录下的 /quark_cookie.txt，且要求纯 cookie 文本（不是 JSON）
+        try {
+            File root = new File(AppPaths.JarCache);
+            writeUtf8(new File(root, "quark_cookie.txt"), cookie);
+            writeUtf8(new File(root, "quark_cookie"), cookie);
+            File files = new File(root, "files");
+            if (!files.exists()) files.mkdirs();
+            writeUtf8(new File(files, "quark_cookie.txt"), cookie);
+            writeUtf8(new File(files, "quark_cookie"), cookie);
+        } catch (Exception ignored) { }
         File cfg = new File(dir, "config.json");
         if (cfg.exists()) {
             try {
@@ -672,6 +689,41 @@ public final class PanLogin {
             writeUtf8(new File(tmp, "quark_cookie.txt"), text);
             writeUtf8(new File(tmp, "quark_cookie"), text);
         } catch (Exception ignored) { }
+        scheduleEngineRestart();
+    }
+
+    /** 登录/换 cookie 后重载宿主：spider 会把“未登录”状态缓存在实例里，不重载就一直提示未登录。 */
+    static void reloadHostForLogin() {
+        try {
+            if (JarHost.running()) {
+                JarHost.stop();
+                Thread.sleep(300);
+                boolean ok = JarHost.start();
+                Logger.d("PanLogin", "登录后重载爬虫宿主: " + (ok ? "成功" : "失败"));
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    /**
+     * 登录后自动重启整个引擎（3 秒后）。
+     * 实测部分蜘蛛会把登录态缓存在类/实例里，仅热重载宿主仍会提示未登录；
+     * 完整重启引擎后必定生效。登录通常不在播放中，可以接受。
+     */
+    static void scheduleEngineRestart() {
+        try {
+            long pid = ProcessHandle.current().pid();
+            String install = AppPaths.InstallRoot;
+            File script = new File(System.getProperty("java.io.tmpdir"), "flytv-relogin.cmd");
+            String s = "@echo off\r\n"
+                    + "timeout /t 3 /nobreak >nul\r\n"
+                    + "taskkill /PID " + pid + " /T /F >nul 2>&1\r\n"
+                    + "start \"\" \"" + install + "\\FlyTV.exe\"\r\n";
+            Files.write(script.toPath(), s.getBytes(StandardCharsets.US_ASCII));
+            new ProcessBuilder("cmd", "/c", "start", "", "/min", script.getAbsolutePath()).start();
+            Logger.d("PanLogin", "登录完成，3 秒后自动重启引擎");
+        } catch (Throwable e) {
+            Logger.e("PanLogin", "安排重启失败: " + e);
+        }
     }
 
     /** 各网盘 Cookie/Token 的文件名（jar 仓库读取的名字 + 兼容名）。 */
@@ -705,17 +757,27 @@ public final class PanLogin {
         JsonObject j = new JsonObject();
         j.addProperty("cookie", cookie);
         j.addProperty("time", System.currentTimeMillis());
+        // 蜘蛛判定已登录要求 cookie / nickname / member_type 三项都非空（缺一项就提示未登录）
+        j.addProperty("nickname", "已登录");
+        j.addProperty("member_type", "SUPER_VIP");
         String text = j.toString();
         String[] dirs = {
+                AppPaths.JarCache,
+                new File(AppPaths.JarCache, "files").getPath(),
                 AppPaths.JarCache + "\\files" + File.separator + "Pizazz",
                 AppPaths.JarCache + "\\files" + File.separator + "lzxw",
                 (System.getenv("TEMP") == null ? "." : System.getenv("TEMP")) + File.separator + "TVBox"
         };
+        boolean quark = "quark".equals(drive);
+        File filesDir = new File(AppPaths.JarCache, "files");
         for (String dirPath : dirs) {
             try {
                 File dir = new File(dirPath);
                 if (!dir.exists()) dir.mkdirs();
-                for (String name : names) writeUtf8(new File(dir, name), text);
+                // 蜘蛛读根目录/files 下的 quark_cookie.txt 时要求纯 cookie 文本；Pizazz 等保留 JSON
+                boolean plain = quark && (dirPath.equals(AppPaths.JarCache) || dir.getCanonicalPath().equals(filesDir.getCanonicalPath()));
+                String payload = plain ? cookie : text;
+                for (String name : names) writeUtf8(new File(dir, name), payload);
             } catch (Exception ignored) { }
         }
         File cfg = new File(new File(AppPaths.JarCache, "files" + File.separator + "Pizazz"), "config.json");
@@ -730,6 +792,8 @@ public final class PanLogin {
         }
         out.addProperty("ok", true);
         out.addProperty("message", "已保存");
+        scheduleEngineRestart();
+        out.addProperty("reloaded", JarHost.running());
         return out;
     }
 
