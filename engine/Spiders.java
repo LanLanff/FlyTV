@@ -51,6 +51,7 @@ public final class Spiders {
         JsonObject body = new JsonObject();
         body.addProperty("siteKey", site.key);
         body.addProperty("method", method);
+        body.addProperty("timeoutMs", timeoutMs); // 关键：把调用方超时传下去，否则 jar-host 用默认 45 秒
         if (extra != null) {
             for (Map.Entry<String, Object> e : extra.entrySet()) {
                 Object v = e.getValue();
@@ -61,7 +62,14 @@ public final class Spiders {
                 else body.addProperty(e.getKey(), String.valueOf(v));
             }
         }
-        return JarHost.postJson("/call", body.toString(), timeoutMs);
+        String resp = JarHost.postJson("/call", body.toString(), timeoutMs);
+        // 宿主重启后可能丢掉会话：自动重新 /load 一次再重试
+        if (resp != null && resp.contains("site not loaded")) {
+            LOADED.remove(site.key);
+            ensureLoaded(site);
+            resp = JarHost.postJson("/call", body.toString(), timeoutMs);
+        }
+        return resp;
     }
 
     public static String callSimple(VodConfig.Site site, String method, int timeoutMs) throws Exception {
