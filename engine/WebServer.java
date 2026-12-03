@@ -78,9 +78,9 @@ public final class WebServer {
             // Web 前端
             if (path.equals("/web") || path.startsWith("/web/")) { WebStatic.serve(ex, path); return; }
             text(ex, 404, "not found");
-        } catch (Exception e) {
-            Logger.e("WebServer", ex.getRequestURI() + " -> " + e);
-            try { text(ex, 500, "error"); } catch (Exception ignored) { }
+        } catch (Throwable e) {
+            try { Logger.e("WebServer", ex.getRequestURI() + " -> " + e); } catch (Throwable ignored) { }
+            try { text(ex, 500, "error"); } catch (Throwable ignored) { }
         } finally {
             try { ex.close(); } catch (Exception ignored) { }
         }
