@@ -7,11 +7,11 @@
     "url": "https://github.com/LanLanff/FlyTV/releases/download/v1.0.61/FlyTV-1.0.61-win.zip"
   },
   "apk": {
-    "versionCode": 47,
-    "versionName": "1.0.47",
-    "size": 26810603,
-    "md5": "1de5c8a0028a270c50375c3fb7549b09",
-    "notes": "修复安卓 1.0.46 点「配置网盘」闪退（NoSuchFieldError: InitCheck.ok）：补丁类补齐门禁状态字段。",
-    "url": "https://github.com/LanLanff/FlyTV/releases/download/v1.0.61/FlyTV-1.0.47-android-arm64.apk"
+    "versionCode": 51,
+    "versionName": "1.0.51",
+    "size": 26811916,
+    "md5": "802ff3b17206a020b0fc2267ad8a0c86",
+    "notes": "修复进度条无法拖动/拖动后从头播放：底部控制条避开系统手势区；播放器缓存时长与位置，时长未知时不再 seek 到 0；控制条弹出时焦点落到进度条。",
+    "url": "https://github.com/LanLanff/FlyTV/releases/download/v1.0.61/FlyTV-1.0.51-android-arm64.apk"
   }
 }
