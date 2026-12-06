@@ -1,10 +1,10 @@
 {
   "win": {
-    "version": "1.0.61",
-    "size": 91334722,
-    "md5": "893f2568756983076e190806865a23c6",
-    "notes": "夸克登录修复：登录后自动重启生效，不再提示未登录；cookie 写入 spider 实际路径并补齐昵称/会员字段。jar-host 稳定性、playerContent 120 秒超时、更新检查提速。",
-    "url": "http://124.93.28.120:26000/p/local/FlyTV-1.0.61-win.zip"
+    "version": "1.0.62",
+    "size": 91334970,
+    "md5": "053350d72c143eea9aab810feab3bfdd",
+    "notes": "桌面端 JS 蜘蛛 import 语法修复（drpy 默认导入/命名导入/副作用导入），解决部分 JS 站点 home 报 SyntaxError；夸克登录/引擎稳定性沿用 1.0.61。",
+    "url": "http://124.93.28.120:26000/p/local/FlyTV-1.0.62-win.zip"
   },
   "apk": {
     "versionCode": 53,
