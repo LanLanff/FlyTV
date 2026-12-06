@@ -4,14 +4,14 @@
     "size": 91334722,
     "md5": "893f2568756983076e190806865a23c6",
     "notes": "夸克登录修复：登录后自动重启生效，不再提示未登录；cookie 写入 spider 实际路径并补齐昵称/会员字段。jar-host 稳定性、playerContent 120 秒超时、更新检查提速。",
-    "url": "https://github.com/LanLanff/FlyTV/releases/download/v1.0.61/FlyTV-1.0.61-win.zip"
+    "url": "http://124.93.28.120:26000/p/local/FlyTV-1.0.61-win.zip"
   },
   "apk": {
-    "versionCode": 51,
-    "versionName": "1.0.51",
-    "size": 26811916,
-    "md5": "802ff3b17206a020b0fc2267ad8a0c86",
-    "notes": "修复进度条无法拖动/拖动后从头播放：底部控制条避开系统手势区；播放器缓存时长与位置，时长未知时不再 seek 到 0；控制条弹出时焦点落到进度条。",
-    "url": "https://github.com/LanLanff/FlyTV/releases/download/v1.0.61/FlyTV-1.0.51-android-arm64.apk"
+    "versionCode": 53,
+    "versionName": "1.0.53",
+    "size": 26814285,
+    "md5": "fc276cec84b81189b391fa79a863c980",
+    "notes": "1.0.53 测试版：EXO 跳过 PGS 图形字幕（有文本字幕则显示）；底部控制条按系统手势 inset 动态上抬；夸克直链走本机代理。",
+    "url": "http://124.93.28.120:26000/p/local/FlyTV-1.0.53-test.apk"
   }
 }
